@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write   # lets GitHub prove its identity to Google (no key file)
 
 jobs:
   backup:
@@ -15,7 +16,6 @@ jobs:
     env:
       RCLONE_CONFIG_GDRIVE_TYPE: drive
       RCLONE_CONFIG_GDRIVE_SCOPE: drive
-      RCLONE_CONFIG_GDRIVE_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GDRIVE_SA_JSON }}
       DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
       AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -24,6 +24,18 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y postgresql-client age rclone
+
+      - name: Sign in to Google (keyless)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/63769129254/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: continuity-backup@continuity-backup-519122.iam.gserviceaccount.com
+
+      - name: Give rclone a short-lived Drive token
+        run: |
+          set -euo pipefail
+          TOKEN=$(gcloud auth print-access-token)
+          echo "RCLONE_CONFIG_GDRIVE_TOKEN={\"access_token\":\"$TOKEN\",\"token_type\":\"Bearer\"}" >> "$GITHUB_ENV"
 
       - name: Export and encrypt database
         id: dump
