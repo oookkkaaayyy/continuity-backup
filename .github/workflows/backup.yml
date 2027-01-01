@@ -11,7 +11,7 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
       AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
@@ -22,6 +22,11 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y age rclone jq
+
+      - name: Install post-quantum age plugin
+        run: |
+          cargo install --locked age-plugin-pq
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Prepare Google Drive access
         run: |
