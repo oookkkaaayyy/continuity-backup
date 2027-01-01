@@ -129,3 +129,57 @@ jobs:
       - name: Remove Drive config from the runner
         if: always()
         run: rm -f "$HOME/.config/rclone/rclone.conf"
+
+  backup-repos:
+    if: ${{ secrets.GITHUB_BACKUP_TOKEN != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_BACKUP_TOKEN }}
+      DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+      AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
+      RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y rclone
+          curl -fsSL -o /tmp/age.tar.gz https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-linux-amd64.tar.gz
+          tar -xzf /tmp/age.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/age/age /usr/local/bin/age
+
+      - name: Prepare Google Drive access
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/rclone"
+          printf '%s\n' "$RCLONE_CONF" > "$HOME/.config/rclone/rclone.conf"
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
+
+      - name: Bundle, encrypt, and upload every repository
+        run: |
+          set -uo pipefail
+          mkdir -p out/repos work
+          gh api --paginate '/user/repos?affiliation=owner&per_page=100' --jq '.[].full_name' > repos.txt
+          while read -r repo; do
+            name="${repo#*/}"
+            if ! git clone --quiet --mirror "https://x-access-token:${GH_TOKEN}@github.com/${repo}.git" "work/${name}.git"; then
+              echo "could not clone ${repo}; skipped"; continue
+            fi
+            if git -C "work/${name}.git" bundle create "work/${name}.bundle" --all 2>/dev/null; then
+              age -r "$AGE_RECIPIENT" -o "out/repos/${name}.bundle.age" "work/${name}.bundle"
+            else
+              echo "${repo} has no commits; skipped"
+            fi
+            rm -rf "work/${name}.git" "work/${name}.bundle"
+          done < repos.txt
+          ls out/repos | wc -l
+
+      - name: Upload to Google Drive
+        if: always()
+        run: |
+          set -uo pipefail
+          rclone copy out/repos gdrive:repos --drive-root-folder-id "$DRIVE_FOLDER_ID"
+
+      - name: Remove Drive config from the runner
+        if: always()
+        run: rm -f "$HOME/.config/rclone/rclone.conf"
