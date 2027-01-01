@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write   # lets GitHub prove its identity to Google (no key file)
 
 jobs:
   backup:
@@ -23,12 +22,11 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y postgresql-client age rclone jq
 
-      - name: Sign in to Google (keyless)
+      - name: Sign in to Google
         id: auth
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: projects/63769129254/locations/global/workloadIdentityPools/github-actions/providers/github
-          service_account: continuity-backup@continuity-backup-519122.iam.gserviceaccount.com
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/drive
 
@@ -60,7 +58,6 @@ jobs:
           FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           LATEST=$(ls out/databases/hbnf/hbnf_*.dump.age 2>/dev/null | sort | tail -n 1 || true)
           if [ -n "$LATEST" ] && rclone copy out/databases/hbnf gdrive:databases/hbnf --drive-root-folder-id "$DRIVE_FOLDER_ID"; then
-            # keep the newest 14 HBNF dumps
             rclone lsf gdrive:databases/hbnf --drive-root-folder-id "$DRIVE_FOLDER_ID" --include "hbnf_*.dump.age" | sort | head -n -14 | while read -r old; do
               rclone deletefile "gdrive:databases/hbnf/$old" --drive-root-folder-id "$DRIVE_FOLDER_ID"
             done
