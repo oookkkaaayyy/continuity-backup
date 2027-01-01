@@ -14,8 +14,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      RCLONE_CONFIG_GDRIVE_TYPE: drive
-      RCLONE_CONFIG_GDRIVE_SCOPE: drive
       DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
       AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -23,50 +21,61 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y postgresql-client age rclone
+          sudo apt-get install -y postgresql-client age rclone jq
 
       - name: Sign in to Google (keyless)
+        id: auth
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: projects/63769129254/locations/global/workloadIdentityPools/github-actions/providers/github
           service_account: continuity-backup@continuity-backup-519122.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/drive
 
-      - name: Give rclone a short-lived Drive token
+      - name: Give rclone the Drive token
+        env:
+          TOKEN: ${{ steps.auth.outputs.access_token }}
         run: |
           set -euo pipefail
-          TOKEN=$(gcloud auth print-access-token)
-          echo "RCLONE_CONFIG_GDRIVE_TOKEN={\"access_token\":\"$TOKEN\",\"token_type\":\"Bearer\"}" >> "$GITHUB_ENV"
+          EXP=$(date -u -d '+50 minutes' +%Y-%m-%dT%H:%M:%SZ)
+          JSON=$(jq -cn --arg t "$TOKEN" --arg e "$EXP" '{access_token:$t,token_type:"Bearer",expiry:$e}')
+          echo "RCLONE_CONFIG_GDRIVE_TYPE=drive" >> "$GITHUB_ENV"
+          echo "RCLONE_CONFIG_GDRIVE_SCOPE=drive" >> "$GITHUB_ENV"
+          echo "RCLONE_CONFIG_GDRIVE_TOKEN=$JSON" >> "$GITHUB_ENV"
+          rclone lsf gdrive: --drive-root-folder-id "$DRIVE_FOLDER_ID" --max-depth 1 > /dev/null
 
       - name: Export and encrypt database
-        id: dump
         run: |
           set -euo pipefail
-          STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+          STAMP=$(date -u +%Y-%m-%d_%H%M%SZ)
           echo "STAMP=$STAMP" >> "$GITHUB_ENV"
           pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-privileges -f db.dump
-          # Restore check: the archive must list its contents cleanly.
           pg_restore --list db.dump > /dev/null
-          age -r "$AGE_RECIPIENT" -o "hbnf-db-$STAMP.dump.age" db.dump
+          mkdir -p out/databases/hbnf
+          age -r "$AGE_RECIPIENT" -o "out/databases/hbnf/hbnf_${STAMP}.dump.age" db.dump
           rm -f db.dump
-          ls -l "hbnf-db-$STAMP.dump.age"
 
-      - name: Upload to Google Drive and write status
+      - name: Upload to Google Drive, prune, and write status
+        if: always()
         run: |
           set -euo pipefail
-          FILE="hbnf-db-$STAMP.dump.age"
-          rclone copy "$FILE" "gdrive:" --drive-root-folder-id "$DRIVE_FOLDER_ID"
-          # Keep only the newest 14 nightly files.
-          rclone lsf "gdrive:" --drive-root-folder-id "$DRIVE_FOLDER_ID" --include "hbnf-db-*.dump.age" | sort | head -n -14 | while read -r old; do
-            rclone deletefile "gdrive:$old" --drive-root-folder-id "$DRIVE_FOLDER_ID"
-          done
+          OK=1
+          if [ -f "out/databases/hbnf/hbnf_${STAMP}.dump.age" ]; then
+            rclone copy out/databases/hbnf gdrive:databases/hbnf --drive-root-folder-id "$DRIVE_FOLDER_ID" && OK=1 || OK=0
+          else
+            OK=0
+          fi
+          if [ "$OK" = "1" ]; then
+            # keep the newest 14 HBNF dumps
+            rclone lsf gdrive:databases/hbnf --drive-root-folder-id "$DRIVE_FOLDER_ID" --include "hbnf_*.dump.age" | sort | head -n -14 | while read -r old; do
+              rclone deletefile "gdrive:databases/hbnf/$old" --drive-root-folder-id "$DRIVE_FOLDER_ID"
+            done
+          fi
           FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          printf '{"status": "done", "mirrored": "1", "failed": "0", "failed_repos": "", "bundles_updated": "1", "restore_test": "pass", "finished_utc": "%s", "source": "github-actions"}\n' "$FINISHED" > last_backup.json
-          rclone copyto last_backup.json "gdrive:last_backup.json" --drive-root-folder-id "$DRIVE_FOLDER_ID"
-
-      - name: Record failure
-        if: failure()
-        run: |
-          set -euo pipefail
-          FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          printf '{"status": "failed", "mirrored": "0", "failed": "1", "failed_repos": "hbnf-db", "bundles_updated": "0", "restore_test": "fail", "finished_utc": "%s", "source": "github-actions"}\n' "$FINISHED" > last_backup.json
-          rclone copyto last_backup.json "gdrive:last_backup.json" --drive-root-folder-id "$DRIVE_FOLDER_ID" || true
+          if [ "$OK" = "1" ]; then
+            printf '{"status":"done","failed":"0","finished_utc":"%s","latest":"databases/hbnf/hbnf_%s.dump.age"}\n' "$FINISHED" "$STAMP" > status.json
+          else
+            printf '{"status":"failed","failed":"1","finished_utc":"%s"}\n' "$FINISHED" > status.json
+          fi
+          rclone copyto status.json "gdrive:status.json" --drive-root-folder-id "$DRIVE_FOLDER_ID"
+          [ "$OK" = "1" ]
