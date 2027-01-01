@@ -16,30 +16,22 @@ jobs:
       DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
       AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
     steps:
       - name: Install tools
         run: |
           sudo apt-get update -y
           sudo apt-get install -y postgresql-client age rclone jq
 
-      - name: Sign in to Google
-        id: auth
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/drive
-
-      - name: Give rclone the Drive token
-        env:
-          TOKEN: ${{ steps.auth.outputs.access_token }}
+      - name: Prepare Google Drive access
         run: |
           set -euo pipefail
-          EXP=$(date -u -d '+50 minutes' +%Y-%m-%dT%H:%M:%SZ)
-          JSON=$(jq -cn --arg t "$TOKEN" --arg e "$EXP" '{access_token:$t,token_type:"Bearer",expiry:$e}')
+          KEY="$RUNNER_TEMP/gdrive-key.json"
+          printf '%s' "$GCP_SA_KEY" > "$KEY"
+          chmod 600 "$KEY"
           echo "RCLONE_CONFIG_GDRIVE_TYPE=drive" >> "$GITHUB_ENV"
           echo "RCLONE_CONFIG_GDRIVE_SCOPE=drive" >> "$GITHUB_ENV"
-          echo "RCLONE_CONFIG_GDRIVE_TOKEN=$JSON" >> "$GITHUB_ENV"
+          echo "RCLONE_CONFIG_GDRIVE_SERVICE_ACCOUNT_FILE=$KEY" >> "$GITHUB_ENV"
 
       - name: Export and encrypt database
         run: |
@@ -69,3 +61,7 @@ jobs:
           fi
           rclone copyto status.json "gdrive:status.json" --drive-root-folder-id "$DRIVE_FOLDER_ID" || true
           exit $RESULT
+
+      - name: Remove Google key from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gdrive-key.json"
