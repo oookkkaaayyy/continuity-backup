@@ -21,12 +21,11 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y age rclone jq
-
-      - name: Install post-quantum age plugin
-        run: |
-          cargo install --locked age-plugin-pq
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y rclone jq
+          curl -fsSL -o /tmp/age.tar.gz https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-linux-amd64.tar.gz
+          tar -xzf /tmp/age.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/age/age /usr/local/bin/age
+          age --version
 
       - name: Prepare Google Drive access
         run: |
