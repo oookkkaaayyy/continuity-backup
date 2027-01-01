@@ -42,40 +42,33 @@ jobs:
           echo "RCLONE_CONFIG_GDRIVE_TYPE=drive" >> "$GITHUB_ENV"
           echo "RCLONE_CONFIG_GDRIVE_SCOPE=drive" >> "$GITHUB_ENV"
           echo "RCLONE_CONFIG_GDRIVE_TOKEN=$JSON" >> "$GITHUB_ENV"
-          rclone lsf gdrive: --drive-root-folder-id "$DRIVE_FOLDER_ID" --max-depth 1 > /dev/null
 
       - name: Export and encrypt database
         run: |
           set -euo pipefail
           STAMP=$(date -u +%Y-%m-%d_%H%M%SZ)
-          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          mkdir -p out/databases/hbnf
           pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-privileges -f db.dump
           pg_restore --list db.dump > /dev/null
-          mkdir -p out/databases/hbnf
           age -r "$AGE_RECIPIENT" -o "out/databases/hbnf/hbnf_${STAMP}.dump.age" db.dump
           rm -f db.dump
 
       - name: Upload to Google Drive, prune, and write status
         if: always()
         run: |
-          set -euo pipefail
-          OK=1
-          if [ -f "out/databases/hbnf/hbnf_${STAMP}.dump.age" ]; then
-            rclone copy out/databases/hbnf gdrive:databases/hbnf --drive-root-folder-id "$DRIVE_FOLDER_ID" && OK=1 || OK=0
-          else
-            OK=0
-          fi
-          if [ "$OK" = "1" ]; then
+          set -uo pipefail
+          FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          LATEST=$(ls out/databases/hbnf/hbnf_*.dump.age 2>/dev/null | sort | tail -n 1 || true)
+          if [ -n "$LATEST" ] && rclone copy out/databases/hbnf gdrive:databases/hbnf --drive-root-folder-id "$DRIVE_FOLDER_ID"; then
             # keep the newest 14 HBNF dumps
             rclone lsf gdrive:databases/hbnf --drive-root-folder-id "$DRIVE_FOLDER_ID" --include "hbnf_*.dump.age" | sort | head -n -14 | while read -r old; do
               rclone deletefile "gdrive:databases/hbnf/$old" --drive-root-folder-id "$DRIVE_FOLDER_ID"
             done
-          fi
-          FINISHED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          if [ "$OK" = "1" ]; then
-            printf '{"status":"done","failed":"0","finished_utc":"%s","latest":"databases/hbnf/hbnf_%s.dump.age"}\n' "$FINISHED" "$STAMP" > status.json
+            printf '{"status":"done","failed":"0","finished_utc":"%s","latest":"databases/hbnf/%s"}\n' "$FINISHED" "$(basename "$LATEST")" > status.json
+            RESULT=0
           else
             printf '{"status":"failed","failed":"1","finished_utc":"%s"}\n' "$FINISHED" > status.json
+            RESULT=1
           fi
-          rclone copyto status.json "gdrive:status.json" --drive-root-folder-id "$DRIVE_FOLDER_ID"
-          [ "$OK" = "1" ]
+          rclone copyto status.json "gdrive:status.json" --drive-root-folder-id "$DRIVE_FOLDER_ID" || true
+          exit $RESULT
