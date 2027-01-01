@@ -16,7 +16,7 @@ jobs:
       DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
       AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-      GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+      RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
     steps:
       - name: Install tools
         run: |
@@ -26,12 +26,9 @@ jobs:
       - name: Prepare Google Drive access
         run: |
           set -euo pipefail
-          KEY="$RUNNER_TEMP/gdrive-key.json"
-          printf '%s' "$GCP_SA_KEY" > "$KEY"
-          chmod 600 "$KEY"
-          echo "RCLONE_CONFIG_GDRIVE_TYPE=drive" >> "$GITHUB_ENV"
-          echo "RCLONE_CONFIG_GDRIVE_SCOPE=drive" >> "$GITHUB_ENV"
-          echo "RCLONE_CONFIG_GDRIVE_SERVICE_ACCOUNT_FILE=$KEY" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/.config/rclone"
+          printf '%s\n' "$RCLONE_CONF" > "$HOME/.config/rclone/rclone.conf"
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
 
       - name: Export and encrypt database
         run: |
@@ -62,6 +59,6 @@ jobs:
           rclone copyto status.json "gdrive:status.json" --drive-root-folder-id "$DRIVE_FOLDER_ID" || true
           exit $RESULT
 
-      - name: Remove Google key from the runner
+      - name: Remove Drive config from the runner
         if: always()
-        run: rm -f "$RUNNER_TEMP/gdrive-key.json"
+        run: rm -f "$HOME/.config/rclone/rclone.conf"
