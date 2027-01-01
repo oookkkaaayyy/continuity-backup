@@ -131,7 +131,6 @@ jobs:
         run: rm -f "$HOME/.config/rclone/rclone.conf"
 
   backup-repos:
-    if: ${{ secrets.GITHUB_BACKUP_TOKEN != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -140,7 +139,12 @@ jobs:
       AGE_RECIPIENT: ${{ secrets.AGE_RECIPIENT }}
       RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
     steps:
+      - name: Check whether the repository token is set
+        run: |
+          if [ -n "$GH_TOKEN" ]; then echo "HAS_TOKEN=true" >> "$GITHUB_ENV"; else echo "HAS_TOKEN=false" >> "$GITHUB_ENV"; echo "Repository token not set yet; skipping repository copies."; fi
+
       - name: Install tools
+        if: env.HAS_TOKEN == 'true'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y rclone
@@ -149,6 +153,7 @@ jobs:
           sudo install -m 0755 /tmp/age/age /usr/local/bin/age
 
       - name: Prepare Google Drive access
+        if: env.HAS_TOKEN == 'true'
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.config/rclone"
@@ -156,6 +161,7 @@ jobs:
           chmod 600 "$HOME/.config/rclone/rclone.conf"
 
       - name: Bundle, encrypt, and upload every repository
+        if: env.HAS_TOKEN == 'true'
         run: |
           set -uo pipefail
           mkdir -p out/repos work
@@ -175,11 +181,11 @@ jobs:
           ls out/repos | wc -l
 
       - name: Upload to Google Drive
-        if: always()
+        if: always() && env.HAS_TOKEN == 'true'
         run: |
           set -uo pipefail
           rclone copy out/repos gdrive:repos --drive-root-folder-id "$DRIVE_FOLDER_ID"
 
       - name: Remove Drive config from the runner
-        if: always()
+        if: always() && env.HAS_TOKEN == 'true'
         run: rm -f "$HOME/.config/rclone/rclone.conf"
