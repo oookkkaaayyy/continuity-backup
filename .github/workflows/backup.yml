@@ -34,8 +34,10 @@ jobs:
         run: |
           set -euo pipefail
           STAMP=$(date -u +%Y-%m-%d_%H%M%SZ)
+          # Same database, reached through Supabase's IPv4 session pooler
+          PG_URL=$(printf '%s' "$SUPABASE_DB_URL" | sed -e 's#//postgres:#//postgres.phcpbvuqibyarpfrftgx:#' -e 's#@db\.phcpbvuqibyarpfrftgx\.supabase\.co:5432#@aws-0-us-west-2.pooler.supabase.com:5432#')
           mkdir -p out/databases/hbnf
-          pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-privileges -f db.dump
+          pg_dump "$PG_URL" --format=custom --no-owner --no-privileges -f db.dump
           pg_restore --list db.dump > /dev/null
           age -r "$AGE_RECIPIENT" -o "out/databases/hbnf/hbnf_${STAMP}.dump.age" db.dump
           rm -f db.dump
